@@ -1,0 +1,15 @@
+# Tests build their own data per test (see TestData), so demo data stays out.
+spring:
+  flyway:
+    locations: classpath:db/migration
+  datasource:
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 10000
+logging:
+  structured:
+    format:
+      console: ""
+  level:
+    root: WARN
+    com.keyloop.assessment: INFO

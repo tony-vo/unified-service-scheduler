@@ -1,0 +1,8 @@
+# Production overrides: schema migrations only (no demo data) and sampled tracing.
+spring:
+  flyway:
+    locations: classpath:db/migration
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:0.1}

@@ -1,0 +1,5 @@
+# Profile used by `./mvnw spring-boot:test-run` (embedded PostgreSQL, no Docker): human-readable console logs.
+logging:
+  structured:
+    format:
+      console: ""

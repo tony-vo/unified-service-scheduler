@@ -1,0 +1,88 @@
+# Defaults: run against PostgreSQL from docker-compose.yml, with demo data, JSON logs and Prometheus metrics.
+# Every connection setting can be overridden with an environment variable.
+spring:
+  application:
+    name: unified-service-scheduler
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/scheduler}
+    username: ${DB_USERNAME:scheduler}
+    password: ${DB_PASSWORD:scheduler}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      # Fail fast rather than queue for ever when the database is unavailable or saturated.
+      connection-timeout: 3000
+      # A runaway query must not hold a connection (or a lock) indefinitely, and a booking waiting behind a busy
+      # workshop day gives up after 2s, is retried, and is finally refused with BOOKING_CONTENTION.
+      connection-init-sql: SET statement_timeout TO '5s'; SET lock_timeout TO '2s'
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    # No hibernate.jdbc.time_zone: Instants already map to timestamptz as UTC, and that setting would shift the
+    # local `time` columns of opening_hours by the JVM's own zone offset.
+  flyway:
+    # db/demo holds idempotent seed data for the demo; the prod profile drops it.
+    locations: classpath:db/migration,classpath:db/demo
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+
+scheduler:
+  slot-minutes: 15
+  booking-horizon-days: 90
+  max-booking-attempts: 3
+  alternatives-limit: 5
+  alternatives-search-days: 14
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          # A replica that cannot reach the database leaves the load balancer until it can.
+          include: readinessState,db
+          show-components: always
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    export:
+      otlp:
+        # Spans are always created (trace ids reach logs and error bodies); export them by setting
+        # TRACING_EXPORT_ENABLED=true and OTLP_TRACING_ENDPOINT to an OpenTelemetry collector.
+        enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Metrics are scraped by Prometheus from /actuator/prometheus, not pushed over OTLP.
+        enabled: false
+
+logging:
+  structured:
+    format:
+      console: ecs
+
+springdoc:
+  writer-with-order-by-keys: true
+  swagger-ui:
+    path: /swagger-ui.html

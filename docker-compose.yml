@@ -1,0 +1,26 @@
+# PostgreSQL 18 for running the service against a database in Docker, instead of the embedded one used by
+# `./mvnw spring-boot:test-run` and the tests. The credentials match the defaults in application.yml.
+#
+#   docker compose up -d --wait # start PostgreSQL and wait until it is healthy
+#   ./mvnw spring-boot:run      # start the service on http://localhost:8080 (schema and demo data via Flyway)
+#   docker compose down -v      # stop and delete the data
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: scheduler
+      POSTGRES_USER: scheduler
+      POSTGRES_PASSWORD: scheduler
+    ports:
+      - "5432:5432"
+    volumes:
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql/<major>/docker, so mount the parent.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scheduler -d scheduler"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  pgdata:

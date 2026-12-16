@@ -1,0 +1,671 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "description" : "Books service appointments only when a service bay and a technician qualified for the service type are both free for the whole job, and never double-books.\n\nErrors are RFC 9457 `application/problem+json` with a stable `code` and the request's `traceId`. A 409 `SLOT_UNAVAILABLE` lists `alternatives`: the next free start times. Send an `Idempotency-Key` header on POST /appointments to make retries safe.",
+    "title" : "Unified Service Scheduler API",
+    "version" : "v1"
+  },
+  "servers" : [ {
+    "description" : "Local run",
+    "url" : "http://localhost:8080"
+  } ],
+  "tags" : [ {
+    "description" : "Dealerships, their free start times and their day sheets",
+    "name" : "Dealerships"
+  }, {
+    "description" : "The service catalogue",
+    "name" : "Service types"
+  }, {
+    "description" : "Book, read and cancel service appointments",
+    "name" : "Appointments"
+  } ],
+  "paths" : {
+    "/api/v1/appointments" : {
+      "post" : {
+        "description" : "Checks that a service bay and a technician qualified for the service type are both free for the whole duration, allocates them and confirms the appointment. Retrying with the same Idempotency-Key returns the original appointment (header Idempotent-Replayed: true).",
+        "operationId" : "book",
+        "parameters" : [ {
+          "description" : "Optional client-generated key, at most 100 characters, that makes retries safe",
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "maxLength" : 100,
+            "minLength" : 0
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BookAppointmentRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AppointmentResponse"
+                }
+              }
+            },
+            "description" : "Confirmed; the body names the allocated technician and bay",
+            "headers" : {
+              "Idempotent-Replayed" : {
+                "description" : "true when an earlier request with the same key is replayed",
+                "style" : "simple"
+              },
+              "Location" : {
+                "description" : "URL of the new appointment",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "VALIDATION_FAILED: a field is missing or malformed"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "RESOURCE_NOT_FOUND: unknown dealership, customer, vehicle or service type"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SLOT_UNAVAILABLE (with missingResources and alternatives), VEHICLE_ALREADY_BOOKED, or BOOKING_CONTENTION when concurrent bookings kept winning (safe to retry with the same Idempotency-Key)"
+          },
+          "422" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "OUTSIDE_OPENING_HOURS, START_TIME_IN_PAST, BEYOND_BOOKING_HORIZON, START_TIME_NOT_ALIGNED, VEHICLE_NOT_OWNED_BY_CUSTOMER, SERVICE_NOT_OFFERED or IDEMPOTENCY_KEY_REUSED"
+          }
+        },
+        "summary" : "Book a service appointment",
+        "tags" : [ "Appointments" ]
+      }
+    },
+    "/api/v1/appointments/{appointmentId}" : {
+      "get" : {
+        "operationId" : "get",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "appointmentId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AppointmentResponse"
+                }
+              }
+            },
+            "description" : "The appointment"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "RESOURCE_NOT_FOUND"
+          }
+        },
+        "summary" : "Get an appointment",
+        "tags" : [ "Appointments" ]
+      }
+    },
+    "/api/v1/appointments/{appointmentId}/cancel" : {
+      "post" : {
+        "description" : "Frees the bay and technician at once. Cancelling an already cancelled appointment returns it unchanged.",
+        "operationId" : "cancel",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "appointmentId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AppointmentResponse"
+                }
+              }
+            },
+            "description" : "The cancelled appointment"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "RESOURCE_NOT_FOUND"
+          }
+        },
+        "summary" : "Cancel an appointment",
+        "tags" : [ "Appointments" ]
+      }
+    },
+    "/api/v1/dealerships" : {
+      "get" : {
+        "operationId" : "list_1",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/DealershipResponse"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "List dealerships with their time zone and opening hours",
+        "tags" : [ "Dealerships" ]
+      }
+    },
+    "/api/v1/dealerships/{dealershipId}/appointments" : {
+      "get" : {
+        "operationId" : "daySheet",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "dealershipId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "description" : "Local date at the dealership",
+          "example" : "2027-01-12",
+          "in" : "query",
+          "name" : "date",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/AppointmentResponse"
+                  }
+                }
+              }
+            },
+            "description" : "Appointments in start order, confirmed and cancelled"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "RESOURCE_NOT_FOUND: unknown dealership"
+          }
+        },
+        "summary" : "The dealership's day sheet: every appointment starting on a local date",
+        "tags" : [ "Dealerships" ]
+      }
+    },
+    "/api/v1/dealerships/{dealershipId}/availability" : {
+      "get" : {
+        "description" : "Start times on the 15-minute grid when a service bay and a qualified technician are both free for the whole job. A snapshot with no hold: booking re-checks everything.",
+        "operationId" : "availability",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "dealershipId",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "description" : "Service type code",
+          "example" : "OIL_CHANGE",
+          "in" : "query",
+          "name" : "serviceType",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }, {
+          "description" : "Local date at the dealership",
+          "example" : "2027-01-12",
+          "in" : "query",
+          "name" : "date",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AvailabilityResponse"
+                }
+              }
+            },
+            "description" : "Free start times, possibly none"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "RESOURCE_NOT_FOUND: unknown dealership or service type"
+          },
+          "422" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description" : "SERVICE_NOT_OFFERED: no technician at the dealership holds the skill"
+          }
+        },
+        "summary" : "Free start times for a service on a date",
+        "tags" : [ "Dealerships" ]
+      }
+    },
+    "/api/v1/service-types" : {
+      "get" : {
+        "operationId" : "list",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "$ref" : "#/components/schemas/ServiceTypeResponse"
+                  }
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "List service types with their duration and required skill",
+        "tags" : [ "Service types" ]
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "AppointmentResponse" : {
+        "type" : "object",
+        "properties" : {
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "customerId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "dealershipId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "endTime" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "notes" : {
+            "type" : "string"
+          },
+          "serviceBay" : {
+            "$ref" : "#/components/schemas/ResourceSummary"
+          },
+          "serviceType" : {
+            "$ref" : "#/components/schemas/ServiceTypeSummary"
+          },
+          "startTime" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "CONFIRMED", "CANCELLED" ]
+          },
+          "technician" : {
+            "$ref" : "#/components/schemas/ResourceSummary"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "vehicleId" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }
+      },
+      "AvailabilityResponse" : {
+        "type" : "object",
+        "properties" : {
+          "date" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "dealershipId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "durationMinutes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "serviceTypeCode" : {
+            "type" : "string"
+          },
+          "slots" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AvailableSlot"
+            }
+          },
+          "timeZone" : {
+            "type" : "string"
+          }
+        }
+      },
+      "AvailableSlot" : {
+        "type" : "object",
+        "properties" : {
+          "endTime" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "freeServiceBays" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "freeTechnicians" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "startTime" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "BookAppointmentRequest" : {
+        "type" : "object",
+        "description" : "A request for a service appointment. The service chooses the technician and the bay.",
+        "properties" : {
+          "customerId" : {
+            "type" : "string",
+            "format" : "uuid",
+            "example" : "c1000000-0000-0000-0000-000000000001"
+          },
+          "dealershipId" : {
+            "type" : "string",
+            "format" : "uuid",
+            "example" : "d1000000-0000-0000-0000-000000000001"
+          },
+          "notes" : {
+            "type" : "string",
+            "example" : "Customer will wait on site",
+            "maxLength" : 500,
+            "minLength" : 0,
+            "pattern" : "[^\\x00]*"
+          },
+          "serviceTypeCode" : {
+            "type" : "string",
+            "example" : "OIL_CHANGE",
+            "maxLength" : 40,
+            "minLength" : 0
+          },
+          "startTime" : {
+            "type" : "string",
+            "format" : "date-time",
+            "description" : "Desired start, ISO-8601 with an offset, on a 15-minute boundary in the dealership's local time",
+            "example" : "2027-01-12T10:00:00Z"
+          },
+          "vehicleId" : {
+            "type" : "string",
+            "format" : "uuid",
+            "example" : "e1000000-0000-0000-0000-000000000001"
+          }
+        },
+        "required" : [ "customerId", "dealershipId", "serviceTypeCode", "startTime", "vehicleId" ]
+      },
+      "DealershipResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "openingHours" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OpeningHoursResponse"
+            }
+          },
+          "timeZone" : {
+            "type" : "string"
+          }
+        }
+      },
+      "FieldProblem" : {
+        "type" : "object",
+        "properties" : {
+          "field" : {
+            "type" : "string",
+            "example" : "startTime"
+          },
+          "message" : {
+            "type" : "string",
+            "example" : "must not be null"
+          }
+        }
+      },
+      "OpeningHoursResponse" : {
+        "type" : "object",
+        "properties" : {
+          "closesAt" : {
+            "type" : "string",
+            "format" : "time-local"
+          },
+          "dayOfWeek" : {
+            "type" : "string",
+            "enum" : [ "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY" ]
+          },
+          "opensAt" : {
+            "type" : "string",
+            "format" : "time-local"
+          }
+        }
+      },
+      "Problem" : {
+        "type" : "object",
+        "description" : "RFC 9457 problem details (media type application/problem+json)",
+        "properties" : {
+          "alternatives" : {
+            "type" : "array",
+            "description" : "SLOT_UNAVAILABLE only: the next free start times for the same service, soonest first",
+            "items" : {
+              "$ref" : "#/components/schemas/TimeSlotResponse"
+            }
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "Stable code to branch on: a value of ErrorCode such as SLOT_UNAVAILABLE or VALIDATION_FAILED, or HTTP_<status> for protocol errors such as HTTP_405",
+            "example" : "SLOT_UNAVAILABLE"
+          },
+          "detail" : {
+            "type" : "string",
+            "example" : "No qualified technician is free for the whole of the requested time."
+          },
+          "errors" : {
+            "type" : "array",
+            "description" : "VALIDATION_FAILED only: each invalid field, header or query parameter",
+            "items" : {
+              "$ref" : "#/components/schemas/FieldProblem"
+            }
+          },
+          "instance" : {
+            "type" : "string",
+            "format" : "uri",
+            "example" : "/api/v1/appointments"
+          },
+          "missingResources" : {
+            "type" : "array",
+            "description" : "SLOT_UNAVAILABLE only: what was not free for the whole requested time",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "SERVICE_BAY", "QUALIFIED_TECHNICIAN" ]
+            }
+          },
+          "status" : {
+            "type" : "integer",
+            "format" : "int32",
+            "example" : 409
+          },
+          "title" : {
+            "type" : "string",
+            "example" : "Slot unavailable"
+          },
+          "traceId" : {
+            "type" : "string",
+            "description" : "Trace id of the request; the same id is on every log line for it",
+            "example" : "4bf92f3577b34da6a3ce929d0e0e4736"
+          },
+          "type" : {
+            "type" : "string",
+            "format" : "uri",
+            "example" : "about:blank"
+          }
+        },
+        "required" : [ "code" ]
+      },
+      "ResourceSummary" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ServiceTypeResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "durationMinutes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "requiredSkill" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ServiceTypeSummary" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        }
+      },
+      "TimeSlotResponse" : {
+        "type" : "object",
+        "properties" : {
+          "endTime" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "startTime" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      }
+    }
+  }
+}
